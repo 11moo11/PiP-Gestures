@@ -65,7 +65,21 @@ A trackpad sends no events while your fingers rest, so the mod can't tell restin
 
 ## Releasing updates (for contributors)
 
-Sine decides whether a mod needs updating by comparing the `updatedAt` date in `theme.json` with the one stored in the installed copy (the `version` number isn't compared). **Don't put `updatedAt` in `theme.json`**: when it's missing, Sine uses the repository's last-push time from the GitHub API, so every push is picked up automatically. A fixed `updatedAt` means Sine never sees an update. Sine checks once when the browser starts, and changes to the `.uc.js` script only take effect after a restart.
+Sine updates a GitHub-installed mod only when the `updatedAt` in the repo's `theme.json` is **newer than the
+installed copy's**. The `version` number is never compared. If `theme.json` has no `updatedAt`, Sine borrows the
+GitHub repository's `updated_at`, but that field does **not** change on `git push` (`pushed_at` does), so it never
+offers an update. So this mod ships its own `updatedAt`, as a full UTC timestamp (a bare date would make two releases
+on the same day look identical), and it has to be bumped on every release:
+
+```
+python3 scripts/release.py --bump patch    # new updatedAt (+ version); also writes .release.json
+node tests/release.test.js                 # fails if shipped files changed without a new stamp
+```
+
+Commit `theme.json` and `.release.json` together with the change and merge to `main`. The test fingerprints the files
+Sine installs (`theme.json`, `preferences.json`, the scripts and styles it lists); editing the README alone doesn't
+need a stamp. Sine checks for updates when the browser starts (or when you press check for updates in its settings),
+and a changed `.uc.js` only takes effect after a restart.
 
 ## Adding a setting (for contributors)
 
