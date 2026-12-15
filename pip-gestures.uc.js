@@ -35,6 +35,7 @@
     wheelSpeed: 100,    // % - how much each wheel notch resizes
     wheelInvert: false, // reverse the wheel direction
     wheelAlways: false, // treat every scroll as a mouse wheel (for desktops with no trackpad)
+    middleDrag: true,   // hold the middle mouse button and move the mouse to drag the PiP window
     altResize: true,    // Option + two-finger scroll also resizes the window (works even when another app is frontmost)
     gummy: false,       // goofy gummy mode: the window peels, stretches, bounces and wobbles
     gummyStretch: 100,  // % - how far the trailing sides peel back when you move fast
@@ -119,6 +120,54 @@
   }
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  // ---- Middle-button drag (pure state machine, no DOM) -----------------------------------------
+  // <drag>
+  // Drag a window with the middle mouse button. Positions are screen coordinates, so they stay meaningful while
+  // the window moves under the cursor. `buttons` is checked on every move, so a mouseup that was delivered to a
+  // different window can't leave the drag stuck.
+  function createDrag(cb) {
+    let active = false;
+    let lx = 0;
+    let ly = 0;
+    let lastMoveT = 0;
+    const finish = (t) => {
+      if (!active) return;
+      active = false;
+      cb.end(t - lastMoveT); // how long the mouse had been still when the button came up
+    };
+    return {
+      get active() { return active; },
+      down(e, t) {
+        if (e.button !== 1) return false;
+        active = true;
+        lx = e.screenX;
+        ly = e.screenY;
+        lastMoveT = t;
+        cb.start();
+        return true;
+      },
+      move(e, t) {
+        if (!active) return false;
+        if (!(e.buttons & 4)) { finish(t); return false; } // middle button is no longer down
+        const dx = e.screenX - lx;
+        const dy = e.screenY - ly;
+        lx = e.screenX;
+        ly = e.screenY;
+        if (dx || dy) {
+          lastMoveT = t;
+          cb.move(dx, dy);
+        }
+        return true;
+      },
+      up(e, t) {
+        if (!active || e.button !== 1) return false;
+        finish(t);
+        return true;
+      },
+    };
+  }
+  // </drag>
 
   // ---- Mouse wheel (pure functions, no DOM) -------------------------------------------------
   // <wheel>
@@ -954,7 +1003,7 @@
         if (hoverTimer) { win.clearTimeout(hoverTimer); hoverTimer = null; }
         if (lastPipMoveT > leftAt) return;         // the mouse kept moving over the PiP
         if (cursorInside(lastMouse)) return;       // still over the window as far as we can tell
-        if (gesturing || GM.running) return;       // mid-gesture: the window is moving under the cursor
+        if (gesturing || GM.running || drag.active) return; // mid-gesture/drag: the window is moving under the cursor
         if (!prevActive) return;                   // we didn't take focus
         const back = prevActive;
         prevActive = null;
@@ -966,6 +1015,58 @@
         } catch (err) {}
       }, 150);
     }
+    // ---- Middle-button drag (for mouse users, e.g. on Windows) ----
+    // Hold the middle button and move the mouse to drag the window. In gummy mode the window keeps the
+    // velocity you let go with, so it can be thrown. Like the mouse wheel, no cursor hiding or focus changes.
+    let dragStyle = null;
+    function dragCursor(on) {
+      view.style.pointerEvents = on ? "none" : ""; // let the chrome document choose the cursor
+      if (on && !dragStyle) {
+        dragStyle = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
+        dragStyle.textContent = "* { cursor: grabbing !important; }";
+        (doc.head || doc.documentElement).appendChild(dragStyle);
+      } else if (!on && dragStyle) {
+        dragStyle.remove();
+        dragStyle = null;
+      }
+    }
+    const drag = createDrag({
+      start() {
+        dragCursor(true);
+        log("middle-button drag: start");
+      },
+      move(dx, dy) {
+        if (gummyOn()) gummyMove(dx, dy);
+        else moveBy(dx, dy);
+      },
+      end(stillMs) {
+        dragCursor(false);
+        // Released after holding still: don't let a stale velocity throw the window (gummy mode).
+        if (gummyOn() && stillMs > 80) GM.bv.x = GM.bv.y = 0;
+        log("middle-button drag: end");
+      },
+    });
+    const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
+    const dragDown = (e) => { if (pref("middleDrag") && drag.down(e, e.timeStamp)) swallow(e); };
+    const dragMove = (e) => { if (drag.move(e, e.timeStamp)) swallow(e); };
+    const dragUp = (e) => { if (drag.up(e, e.timeStamp)) swallow(e); };
+    doc.addEventListener("mousedown", dragDown, true);
+    doc.addEventListener("mousemove", dragMove, true);
+    doc.addEventListener("mouseup", dragUp, true);
+    // Keep the middle click from also acting on the video (autoscroll, "open in new tab", ...).
+    doc.addEventListener("auxclick", (e) => { if (e.button === 1 && pref("middleDrag")) swallow(e); }, true);
+    // If the cursor gets ahead of the window and lands on another browser window, keep following it there.
+    for (const w of Services.wm.getEnumerator("navigator:browser")) {
+      w.addEventListener("mousemove", dragMove, true);
+      w.addEventListener("mouseup", dragUp, true);
+      win.addEventListener("unload", () => {
+        try {
+          w.removeEventListener("mousemove", dragMove, true);
+          w.removeEventListener("mouseup", dragUp, true);
+        } catch (e) {}
+      }, { once: true });
+    }
+
     doc.addEventListener("mousemove", hoverEnter, true);
     doc.addEventListener("mouseout", (e) => { if (!e.relatedTarget) hoverLeave(e); }, true);
 
@@ -1064,5 +1165,5 @@
   try {
     P.setCharPref("zen.pipgestures.loaded", new Date().toISOString());
   } catch (e) {}
-  log("PiP Gestures v0.7.0 loaded. Debug is " + (debugOn() ? "ON" : "OFF"), true);
+  log("PiP Gestures v0.8.0 loaded. Debug is " + (debugOn() ? "ON" : "OFF"), true);
 })();

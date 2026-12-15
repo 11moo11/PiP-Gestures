@@ -4,8 +4,8 @@
   "description": "Two-finger move and pinch-to-resize for Picture-in-Picture windows, like Arc. Plus an optional goofy gummy mode.",
   "homepage": "https://github.com/11moo11/PiP-Gestures",
   "author": "11moo11",
-  "version": "0.7.1",
-  "updatedAt": "2026-12-12T22:48:57Z",
+  "version": "0.8.0",
+  "updatedAt": "2026-12-15T16:36:07Z",
   "createdAt": "2026-10-04",
   "readme": "https://raw.githubusercontent.com/11moo11/PiP-Gestures/main/README.md",
   "tags": [
